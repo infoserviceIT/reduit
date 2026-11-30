@@ -1,0 +1,174 @@
+name: Réduit desktop
+
+# Compila l'app desktop Réduit (bitwarden/clients variante GPL + branding Infoservice)
+# per Windows (installer NSIS x64) e macOS (DMG universale), NON firmate.
+# Pubblica: Release "desktop-v<versione>-<build>" + Release fissa "desktop-latest" (usata dagli aggiornamenti automatici)
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag di bitwarden/clients (es. desktop-v2026.11.0)"
+        required: true
+        default: "desktop-v2026.11.0"
+  push:
+    branches: [main]
+    paths: ["desktop/**", "branding/**", ".github/workflows/desktop.yml"]
+
+permissions:
+  contents: write
+
+env:
+  BW_TAG: ${{ inputs.tag || 'desktop-v2026.11.0' }}
+
+jobs:
+  brand:
+    name: Branding
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strumenti
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin imagemagick
+          pip install --quiet icnsutil
+      - name: Sorgente bitwarden/clients ${{ env.BW_TAG }}
+        run: git clone --depth 1 --branch "$BW_TAG" https://github.com/bitwarden/clients.git src
+      - name: Branding Réduit
+        run: python3 desktop/brand-desktop.py src branding
+      - name: Overlay dei file modificati
+        id: ver
+        run: |
+          cd src
+          git add -A
+          git diff --cached --name-only --diff-filter=AM > ../changed.txt
+          echo "File modificati: $(wc -l < ../changed.txt)"
+          tar -czf ../overlay.tgz -T ../changed.txt
+          echo "version=$(node -p "require('./apps/desktop/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: overlay
+          path: overlay.tgz
+
+  windows:
+    name: Windows x64
+    needs: brand
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      NODE_OPTIONS: --max_old_space_size=6144
+      ELECTRON_BUILDER_ALLOW_UNRESOLVED_DEPENDENCIES: "true"
+    steps:
+      - name: Sorgente + overlay
+        run: git clone --depth 1 --branch "$BW_TAG" https://github.com/bitwarden/clients.git src
+      - uses: actions/download-artifact@v4
+        with:
+          name: overlay
+      - run: tar -xzf overlay.tgz -C src
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: src/.nvmrc
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/apps/desktop/desktop_native -> target
+      - name: Dipendenze Node
+        working-directory: src
+        run: npm ci --no-audit --no-fund
+      - name: Modulo nativo (Rust)
+        working-directory: src/apps/desktop/desktop_native
+        run: node build.js --target=x86_64-pc-windows-msvc --release
+      - name: Build app
+        working-directory: src/apps/desktop
+        run: npm run build
+      - name: Pacchetto NSIS
+        working-directory: src/apps/desktop
+        run: npx electron-builder --win --x64 -p never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            src/apps/desktop/dist/*.exe
+            src/apps/desktop/dist/*.blockmap
+            src/apps/desktop/dist/latest.yml
+
+  macos:
+    name: macOS universale
+    needs: brand
+    runs-on: macos-15
+    timeout-minutes: 120
+    continue-on-error: true
+    env:
+      NODE_OPTIONS: --max_old_space_size=6144
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      APPLE_NOTARIZE: "false"
+    steps:
+      - name: Sorgente + overlay
+        run: git clone --depth 1 --branch "$BW_TAG" https://github.com/bitwarden/clients.git src
+      - uses: actions/download-artifact@v4
+        with:
+          name: overlay
+      - run: tar -xzf overlay.tgz -C src
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: src/.nvmrc
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install setuptools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/apps/desktop/desktop_native -> target
+      - name: Dipendenze Node
+        working-directory: src
+        run: npm ci --no-audit --no-fund
+      - name: Modulo nativo (Rust, x64 + arm64)
+        working-directory: src/apps/desktop/desktop_native
+        run: node build.js cross-platform --release
+      - name: Build app
+        working-directory: src/apps/desktop
+        run: npm run build
+      - name: Pacchetto DMG (firma ad-hoc)
+        working-directory: src/apps/desktop
+        run: npx electron-builder --mac --universal -p never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            src/apps/desktop/dist/*.dmg
+            src/apps/desktop/dist/*.zip
+            src/apps/desktop/dist/*.blockmap
+            src/apps/desktop/dist/latest-mac.yml
+
+  release:
+    name: Release
+    needs: [brand, windows, macos]
+    if: ${{ always() && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.brand.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Pubblica
+        run: |
+          rm -rf out/overlay
+          FILES=$(find out -type f | sort)
+          echo "$FILES"
+          ( cd out && find . -type f -exec sha256sum {} \; | sed 's#  \./[^/]*/#  #' ) > SHA256SUMS.txt
+          NOTE="Réduit desktop ${VERSION} (da bitwarden/clients ${BW_TAG}). Non firmato: su Windows 'Ulteriori informazioni → Esegui comunque', su Mac tasto destro → Apri."
+          gh release create "desktop-v${VERSION}-${GITHUB_RUN_NUMBER}" $FILES SHA256SUMS.txt \
+            --title "Réduit desktop ${VERSION} (build ${GITHUB_RUN_NUMBER})" --notes "$NOTE" --latest=false
+          gh release delete desktop-latest --cleanup-tag -y || true
+          git push origin :refs/tags/desktop-latest 2>/dev/null || true
+          gh release create desktop-latest $FILES SHA256SUMS.txt \
+            --title "Réduit desktop — ultima versione (${VERSION})" --notes "$NOTE" --latest=false

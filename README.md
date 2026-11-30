@@ -19,6 +19,9 @@ Questo repo **non è un fork**: contiene solo il branding e le build, applicati 
 | `.github/workflows/webvault.yml` | Build del web vault → Release `webvault-<versione>-<build>` |
 | `scripts/vps-webvault.sh` | Installa/aggiorna il web vault sulla VPS (`ripristina` per tornare all'originale) |
 | `scripts/reduit-install.sh` | Installazione/aggiornamento del server Vaultwarden sulla VPS |
+| `branding/brandlib.py` | Funzioni di branding comuni (loghi compilati, colori, utilità immagini) |
+| `desktop/brand-desktop.py` | Branding app desktop: nome/logo, server Réduit predefinito, build non firmate, aggiornamenti da `desktop-latest` |
+| `.github/workflows/desktop.yml` | Build Windows (NSIS x64) e macOS (DMG universale) → Release `desktop-v<versione>-<build>` e `desktop-latest` |
 
 ## Aggiornare il web vault
 
@@ -27,6 +30,11 @@ Questo repo **non è un fork**: contiene solo il branding e le build, applicati 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/infoserviceIT/reduit/main/scripts/vps-webvault.sh | bash
    ```
+
+## Aggiornare l'app desktop
+
+Actions → **Réduit desktop** → *Run workflow* con il tag di `bitwarden/clients` (es. `desktop-v2026.11.0`).
+Le app installate si aggiornano da sole (Windows) leggendo la Release `desktop-latest`.
 
 ## Licenza
 
