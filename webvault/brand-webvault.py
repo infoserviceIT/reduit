@@ -77,9 +77,25 @@ sidenav_ts = ('import { svg } from "../svg";\n\nconst SideNavLogo = svg`\n'
               f'<g transform="translate(0,-1) scale({26/512})"><path class="tw-fill-fg-nav" fill-rule="evenodd" d="{SHIELD}"/>'
               f'<g class="tw-fill-fg-nav">{DOT}{STEM}</g></g>'
               f'{wordmark(30, 19, 20, "tw-fill-fg-nav")}</svg>\n`;\n\nexport {{ SideNavLogo }};\n')
+def product_logo_ts(const, subtitle):
+    """Logo della barra laterale (viewBox 800x200): scudo + Réduit + sottotitolo, colore fg-nav."""
+    return ('import { svg } from "../svg";\n\n'
+            f'const {const} = svg`\n<svg version="1.1" viewBox="0 0 800 200" xmlns="http://www.w3.org/2000/svg">\n'
+            f'<title>{APP} {subtitle}</title>\n'
+            f'<g transform="translate(0,8) scale({184/512})"><path class="tw-fill-fg-nav" fill-rule="evenodd" d="{SHIELD}"/>'
+            f'<g class="tw-fill-fg-nav">{DOT}{STEM}</g></g>\n'
+            f'{wordmark(190, 112, 112, "tw-fill-fg-nav")}\n'
+            f'<text x="196" y="168" class="tw-fill-fg-nav" font-family="\'Segoe UI\',\'Helvetica Neue\',Arial,sans-serif" '
+            f'font-size="46" font-weight="400">{subtitle}</text>\n</svg>\n`;\n\nexport default {const};\n')
+
+
 for name, content, marker in [("bitwarden-logo.icon.ts", logo_ts, "export const BitwardenLogo"),
                               ("shield.ts", shield_ts, "export { BitwardenShield }"),
-                              ("side-nav-logo.ts", sidenav_ts, "export { SideNavLogo }")]:
+                              ("side-nav-logo.ts", sidenav_ts, "export { SideNavLogo }"),
+                              ("password-manager.ts", product_logo_ts("PasswordManagerLogo", "Password Manager"),
+                               "export default PasswordManagerLogo"),
+                              ("admin-console.ts", product_logo_ts("AdminConsoleLogo", "Admin Console"),
+                               "export default AdminConsoleLogo")]:
     f = path(svgdir + name)
     if not os.path.exists(f) or marker not in open(f, encoding="utf-8").read():
         errors.append(f"{svgdir}{name}: file o export non trovato")
@@ -107,8 +123,18 @@ for p in ("apps/web/src/app/layouts/frontend-layout.component.html",
           "libs/components/src/anon-layout/anon-layout.component.html"):
     edit(p, [(">Vaultwarden Web<", f">{APP}<"),
              (("re", r"A modified version of the Bitwarden&reg; Web Vault.*?Bitwarden Inc\."), FOOTER_NEW)])
-edit("libs/components/src/tw-theme.css",
-     [("--color-marketing-logo: 15 15 15;", f"--color-marketing-logo: {BLUE_RGB};")])
+edit("libs/components/src/tw-theme.css", [
+    ("--color-marketing-logo: 15 15 15;", f"--color-marketing-logo: {BLUE_RGB};"),
+    # barra laterale: dal grigio scuro Vaultwarden al blu Infoservice (tema chiaro)
+    ("--color-background-alt3: 33 37 41;", f"--color-background-alt3: {BLUE_RGB};"),
+    ("--color-nav-bg-primary: #212529;", f"--color-nav-bg-primary: {BLUE_BOTTOM};"),
+    ("--color-nav-bg-primary-strong: #101215;", "--color-nav-bg-primary-strong: #142850;"),
+    # tema scuro: blu notte invece del grigio
+    ("--color-nav-bg-primary: var(--color-gray-800);\n  --color-nav-bg-secondary: var(--color-gray-800);",
+     "--color-nav-bg-primary: #16294F;\n  --color-nav-bg-secondary: #16294F;"),
+    ("--color-nav-bg-primary-strong: var(--color-gray-600);\n  --color-nav-bg-secondary-strong: var(--color-gray-600);",
+     "--color-nav-bg-primary-strong: #0E1C38;\n  --color-nav-bg-secondary-strong: #0E1C38;"),
+])
 
 # ---------- 3. Immagini ----------
 img = path("apps/web/src/images/")
