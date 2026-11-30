@@ -13,7 +13,7 @@ cd "$BASE"
 
 if [ "${1:-}" = "ripristina" ]; then
   sed -i '\#- ./web-vault:/web-vault:ro#d' "$COMPOSE"
-  docker compose up -d && echo "Web vault originale Vaultwarden ripristinato."; exit 0
+  docker compose up -d --force-recreate && echo "Web vault originale Vaultwarden ripristinato."; exit 0
 fi
 
 TAG="${1:-$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" \
@@ -35,6 +35,6 @@ echo "$TAG" > web-vault/REDUIT_RELEASE
 
 grep -qF -- "$MOUNT" "$COMPOSE" || sed -i "\#- ./data:/data#a\\$MOUNT" "$COMPOSE"
 grep -qF -- "$MOUNT" "$COMPOSE" || die "impossibile aggiungere il volume web-vault al compose"
-docker compose up -d
+docker compose up -d --force-recreate   # ricrea il container: il bind mount deve puntare alla nuova cartella
 sleep 4
 curl -fsS http://127.0.0.1:8090/alive >/dev/null && echo -e "\033[1;32m✔ Web vault Réduit $TAG attivo: https://reduit.infoservicelab.it\033[0m (ricarica la pagina con Ctrl+F5)"
