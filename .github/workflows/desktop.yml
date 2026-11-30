@@ -162,6 +162,9 @@ jobs:
       - name: Pubblica
         run: |
           rm -rf out/overlay
+          # copie con nome fisso per i link di download del portale (non cambiano a ogni versione)
+          cp out/windows/Reduit-Setup-*.exe out/windows/Reduit-Setup.exe
+          [ -f out/macos/Reduit-${VERSION}.dmg ] && cp out/macos/Reduit-${VERSION}.dmg out/macos/Reduit.dmg
           FILES=$(find out -type f | sort)
           echo "$FILES"
           ( cd out && find . -type f -exec sha256sum {} \; | sed 's#  \./[^/]*/#  #' ) > SHA256SUMS.txt
