@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 200" width="760" height="200">
+  <g transform="translate(0,0) scale(0.390625)">  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2D4F8F"/>
+      <stop offset="1" stop-color="#1D386C"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="104" fill="url(#bg)"/>
+  <!-- scudo (ridotto) con bordo -->
+  <path fill="#F2F5FA" fill-rule="evenodd" d="M256 92 L392 140 V250 C392 330 334 386 256 420 C178 386 120 330 120 250 V140 Z
+           M256 114 L374 155 V250 C374 318 324 367 256 399 C188 367 138 318 138 250 V155 Z"/>
+  <!-- serratura: la i Infoservice -->
+  <g fill="#F2F5FA">
+    <circle cx="262" cy="196" r="24"/>
+    <path d="M243 238H281L260 330H222Z"/>
+  </g></g>
+  <text x="228" y="138" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="118" font-weight="700" letter-spacing="-2" fill="#1D386C">Réduit</text>
+</svg>

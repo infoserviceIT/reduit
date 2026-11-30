@@ -1,0 +1,69 @@
+name: Réduit web vault
+
+# Compila il web vault Réduit (Vaultwarden web vault + branding Infoservice)
+# e lo pubblica come Release "webvault-<versione>-<build>" con reduit-webvault.tar.gz
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag di vaultwarden/vw_web_builds (es. v2026.11.0)"
+        required: true
+        default: "v2026.11.0"
+  push:
+    branches: [main]
+    paths: ["branding/**", "webvault/**", ".github/workflows/webvault.yml"]
+
+permissions:
+  contents: write
+
+env:
+  VW_VERSION: ${{ inputs.version || 'v2026.11.0' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Strumenti grafici
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin imagemagick
+
+      - name: Sorgente web vault (vaultwarden/vw_web_builds ${{ env.VW_VERSION }})
+        run: git clone --depth 1 --branch "$VW_VERSION" https://github.com/vaultwarden/vw_web_builds.git src
+
+      - name: Branding Réduit
+        run: python3 webvault/brand-webvault.py src branding
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: src/.nvmrc
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+
+      - name: Build
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          cd src
+          npm ci --no-audit --no-fund
+          cd apps/web
+          npm run dist:oss:selfhost
+          find build -name '*.map' -delete
+          printf '{"version":"%s"}' "${VW_VERSION#v}" > build/vw-version.json
+
+      - name: Pacchetto
+        run: |
+          mv src/apps/web/build web-vault
+          tar -czf reduit-webvault.tar.gz web-vault --owner=0 --group=0
+          sha256sum reduit-webvault.tar.gz | tee reduit-webvault.tar.gz.sha256
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="webvault-${VW_VERSION}-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" reduit-webvault.tar.gz reduit-webvault.tar.gz.sha256 \
+            --title "Réduit web vault ${VW_VERSION} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Web vault Vaultwarden ${VW_VERSION} con branding Réduit. Installazione sulla VPS: scripts/vps-webvault.sh" \
+            --latest
