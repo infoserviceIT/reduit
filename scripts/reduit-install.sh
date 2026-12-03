@@ -58,6 +58,9 @@ services:
     volumes:
       - ./data:/data
 ${WV_MOUNT}
+    env_file:
+      - path: ./reduit.env
+        required: false
     environment:
       DOMAIN: "https://${DOMAIN}"
       SIGNUPS_ALLOWED: "${SIGNUPS}"
