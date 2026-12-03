@@ -32,14 +32,27 @@ docker compose version >/dev/null 2>&1 || die "manca il plugin 'docker compose'"
 # --- 2. Admin token (hash Argon2) ---------------------------------------
 mkdir -p "$BASE/data" "$BASE/backup"
 chmod 700 "$BASE"
-if [ ! -f "$BASE/ADMIN_TOKEN.txt" ]; then
-  log "Genero token pannello /admin"
-  ADMIN_PLAIN="$(openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-40)"
-  echo "$ADMIN_PLAIN" > "$BASE/ADMIN_TOKEN.txt"
-  chmod 600 "$BASE/ADMIN_TOKEN.txt"
+EXISTING_HASH=""
+[ -f "$BASE/docker-compose.yml" ] && EXISTING_HASH="$(sed -n "s/^ *ADMIN_TOKEN: '\(.*\)'$/\1/p" "$BASE/docker-compose.yml" | sed 's/\$\$/$/g')"
+if [ -f "$BASE/ADMIN_TOKEN.txt" ]; then
+  # token in chiaro presente (prima installazione o rigenerazione richiesta): ne calcolo l'hash
+  ADMIN_PLAIN="$(cat "$BASE/ADMIN_TOKEN.txt")"
+  ADMIN_HASH="$(echo -n "$ADMIN_PLAIN" | argon2 "$(openssl rand -base64 32)" -e -id -k 65540 -t 3 -p 4)"
+  TOKEN_MSG="Token admin   : $ADMIN_PLAIN   (salvalo in Réduit, poi: rm $BASE/ADMIN_TOKEN.txt)"
+elif [ -n "$EXISTING_HASH" ]; then
+  # token gia' configurato e file in chiaro cancellato: lo mantengo invariato
+  ADMIN_HASH="$EXISTING_HASH"
+  TOKEN_MSG="Token admin   : invariato (quello salvato in Réduit). Per generarne uno nuovo: REDUIT_NEW_TOKEN=1"
+else
+  ADMIN_HASH=""
 fi
-ADMIN_PLAIN="$(cat "$BASE/ADMIN_TOKEN.txt")"
-ADMIN_HASH="$(echo -n "$ADMIN_PLAIN" | argon2 "$(openssl rand -base64 32)" -e -id -k 65540 -t 3 -p 4)"
+if [ -z "$ADMIN_HASH" ] || [ "${REDUIT_NEW_TOKEN:-0}" = 1 ]; then
+  log "Genero un nuovo token per il pannello /admin"
+  ADMIN_PLAIN="$(openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-40)"
+  echo "$ADMIN_PLAIN" > "$BASE/ADMIN_TOKEN.txt"; chmod 600 "$BASE/ADMIN_TOKEN.txt"
+  ADMIN_HASH="$(echo -n "$ADMIN_PLAIN" | argon2 "$(openssl rand -base64 32)" -e -id -k 65540 -t 3 -p 4)"
+  TOKEN_MSG="Token admin   : $ADMIN_PLAIN   (NUOVO: salvalo in Réduit, poi: rm $BASE/ADMIN_TOKEN.txt)"
+fi
 ADMIN_HASH_ESC="${ADMIN_HASH//\$/\$\$}"   # escape '$' per docker compose
 
 # --- 3. docker-compose --------------------------------------------------
@@ -185,6 +198,6 @@ else
   echo -e "\033[1;33m! HTTPS non ancora pronto: riprova tra poco  curl -I https://${DOMAIN}/alive\033[0m"
 fi
 echo "Pannello admin: https://${DOMAIN}/admin"
-echo "Token admin   : $(cat $BASE/ADMIN_TOKEN.txt)   (salvalo in Bitwarden e poi cancella il file)"
+echo "$TOKEN_MSG"
 echo
 [ "$SIGNUPS" = true ] && echo "Registrazioni APERTE: crea gli account e poi rilancia senza REDUIT_SIGNUPS per chiuderle."
