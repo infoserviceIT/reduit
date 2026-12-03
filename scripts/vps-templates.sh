@@ -6,6 +6,7 @@
 #              bash vps-templates.sh ripristina -> rimuove i modelli Réduit (torna agli originali)
 set -euo pipefail
 BASE=/opt/reduit; DEST="$BASE/data/templates"; DOMAIN="${REDUIT_DOMAIN:-reduit.infoservicelab.it}"
+REF="${REDUIT_REF:-main}"   # versione del repo infoserviceIT/reduit da cui prendere la traduzione
 die(){ echo -e "\033[1;31mERRORE: $*\033[0m"; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "esegui come root"
 
@@ -23,10 +24,22 @@ curl -fsSL "https://codeload.github.com/dani-garcia/vaultwarden/tar.gz/refs/tags
 SRC="$(echo "$TMP"/*/src/static/templates)"
 [ -f "$SRC/admin/base.hbs" ] || die "modelli non trovati nel sorgente $VER"
 rm -rf "$SRC/scss"          # i fogli di stile restano quelli interni (legati alla versione del web vault)
+curl -fsSL "https://raw.githubusercontent.com/infoserviceIT/reduit/$REF/scripts/templates_it.py" -o "$TMP/templates_it.py"
 
-python3 - "$SRC" "$DOMAIN" <<'PY'
+python3 - "$SRC" "$DOMAIN" "$TMP" <<'PY'
 import os, re, sys
-src, domain = sys.argv[1:3]
+src, domain, tmp = sys.argv[1:4]
+sys.path.insert(0, tmp)
+from templates_it import translate
+
+# --- traduzione italiana delle email (prima del branding) ---
+tot = 0
+for f in sorted(os.listdir(os.path.join(src, "email"))):
+    p = os.path.join(src, "email", f)
+    s, k = translate(open(p, encoding="utf-8").read())
+    tot += k
+    open(p, "w", encoding="utf-8").write(s)
+print(f"Email tradotte in italiano ({tot} frasi)")
 APP, BLUE = "Réduit", "#1D386C"
 errors = []
 
