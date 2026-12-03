@@ -13,7 +13,7 @@ if [ "${1:-}" = "ripristina" ]; then
   rm -rf "$DEST"; docker restart reduit >/dev/null; echo "Modelli originali Vaultwarden ripristinati."; exit 0
 fi
 
-VER="$(docker exec reduit /vaultwarden --version 2>/dev/null | awk '{print $2}')"
+VER="$(docker exec reduit /vaultwarden --version 2>/dev/null | head -1 | awk '{print $2}')"
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "versione del server non rilevata ($VER)"
 echo "==> Server Vaultwarden $VER"
 
