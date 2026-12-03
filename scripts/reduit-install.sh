@@ -98,6 +98,16 @@ docker compose up -d
 sleep 5
 curl -fsS "http://127.0.0.1:${PORT_LOCAL}/alive" >/dev/null && echo "Vaultwarden OK su 127.0.0.1:${PORT_LOCAL}" || die "il container non risponde: docker logs reduit"
 
+# --- 3b. Modelli Réduit (admin/email): riallinea se il server Vaultwarden è stato aggiornato ---
+TPL="$BASE/data/templates/.reduit-version"
+if [ -f "$TPL" ]; then
+  RUNVER="$(docker exec reduit /vaultwarden --version 2>/dev/null | awk '{print $2}')"
+  if [ "$(cat "$TPL")" != "$RUNVER" ]; then
+    log "Server aggiornato a $RUNVER: riallineo i modelli Réduit"
+    curl -fsSL https://raw.githubusercontent.com/infoserviceIT/reduit/main/scripts/vps-templates.sh | bash
+  fi
+fi
+
 # --- 4. Reverse proxy HTTPS (rileva quello già in uso sulla 443) -------
 log "Reverse proxy"
 PROXY="none"

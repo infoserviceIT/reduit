@@ -18,6 +18,7 @@ Questo repo **non è un fork**: contiene solo il branding e le build, applicati 
 | `webvault/brand-webvault.py` | Applica nome e logo al web vault (`vaultwarden/vw_web_builds`) |
 | `.github/workflows/webvault.yml` | Build del web vault → Release `webvault-<versione>-<build>` |
 | `scripts/vps-webvault.sh` | Installa/aggiorna il web vault sulla VPS (`ripristina` per tornare all'originale) |
+| `scripts/vps-templates.sh` | Brandizza pannello /admin, pagina 404 ed email del server (modelli della stessa versione di Vaultwarden) |
 | `scripts/reduit-install.sh` | Installazione/aggiornamento del server Vaultwarden sulla VPS |
 | `branding/brandlib.py` | Funzioni di branding comuni (loghi compilati, colori, utilità immagini) |
 | `desktop/brand-desktop.py` | Branding app desktop: nome/logo, server Réduit predefinito, build non firmate, aggiornamenti da `desktop-latest` |
