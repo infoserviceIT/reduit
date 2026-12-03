@@ -1,4 +1,6 @@
 """Réduit - funzioni di branding comuni a web vault e app desktop (sorgenti bitwarden/clients)."""
+import glob
+import json
 import os
 import re
 import subprocess
@@ -151,3 +153,50 @@ class Brander:
             (("nth", r"--color-nav-bg-primary: [^;]+;", 1), f"--color-nav-bg-primary: {BLUE_BOTTOM};"),
             (("nth", r"--color-nav-bg-primary-strong: [^;]+;", 1), f"--color-nav-bg-primary-strong: {NAV_STRONG};"),
         ])
+
+    # ---------- testi delle traduzioni ----------
+    # "Bitwarden" -> "Réduit" dove indica l'app/il vault; resta "Bitwarden" dove si parla dell'estensione,
+    # delle app ufficiali (iOS/Android), di Bitwarden Inc. o dei suoi servizi/prodotti esterni.
+    KEEP = re.compile(r"browser|estensione|extension|Inc\b|bitwarden\.(com|eu)|Authenticator|Secrets Manager|"
+                      r"app Bitwarden|Bitwarden app|applicazione Bitwarden|trademark|marchio|Directory Connector|"
+                      r"Key Connector|Bitwarden Families|Bitwarden Teams|Bitwarden Enterprise|Provider", re.I)
+
+    def locales(self, pattern, overrides=None, min_changes=50):
+        """pattern: glob relativo al sorgente (es. apps/web/src/locales/*/messages.json)
+        overrides: {"it": {"chiave": "testo"}, "en": {...}} applicati dopo la sostituzione"""
+        overrides = overrides or {}
+        n = 0
+        files = glob.glob(self.path(pattern))
+        if not files:
+            self.errors.append(f"locales: nessun file per {pattern}")
+            return 0
+        for f in files:
+            lang = os.path.basename(os.path.dirname(f))
+            data = json.load(open(f, encoding="utf-8"))
+            for v in data.values():
+                msg = v.get("message")
+                if isinstance(msg, str) and "Bitwarden" in msg and not self.KEEP.search(msg):
+                    v["message"] = msg.replace("Bitwarden", APP)
+                    n += 1
+            for k, txt in overrides.get(lang, {}).items():
+                if k in data:
+                    data[k]["message"] = txt
+                else:
+                    self.errors.append(f"locales {lang}: chiave {k} non trovata")
+            json.dump(data, open(f, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+        if n < min_changes:
+            self.errors.append(f"locales: solo {n} testi sostituiti in {pattern} (struttura cambiata?)")
+        return n
+
+    def banner_png(self, out, w, h, subtitle="Password Manager · Infoservice"):
+        """immagine orizzontale: fondo blu con icona e nome Réduit al centro"""
+        s = h / 904
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+               f'<stop offset="0" stop-color="{BLUE_TOP}"/><stop offset="1" stop-color="{BLUE_BOTTOM}"/></linearGradient></defs>'
+               f'<rect width="{w}" height="{h}" fill="url(#g)"/>'
+               f'{self.glyph(1.05*s, fill="#F2F5FA", x=w/2-560*s, y=h/2-280*s)}'
+               f'{self.wordmark(w/2-20*s, h/2+40*s, 230*s, fill="#FFFFFF")}'
+               f'{self.wordmark(w/2-10*s, h/2+150*s, 70*s, fill="#C9D5EA", weight=400, text=subtitle)}</svg>')
+        tmp = "/tmp/_banner.svg"
+        open(tmp, "w", encoding="utf-8").write(svg)
+        self.png(tmp, w, out, h)

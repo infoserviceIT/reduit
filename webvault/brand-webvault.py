@@ -39,6 +39,12 @@ for p in ("apps/web/src/app/layouts/frontend-layout.component.html",
     b.edit(p, [(">Vaultwarden Web<", f">{APP}<"),
                (("re", r"A modified version of the Bitwarden&reg; Web Vault.*?Bitwarden Inc\."), FOOTER_NEW)])
 
+# 2b. traduzioni: "Bitwarden" -> "Réduit" + dialogo di benvenuto
+b.locales("apps/web/src/locales/*/messages.json", overrides={
+    "it": {"vaultWelcomeDialogTitle": f"Sei dentro! Benvenuto in {APP}",
+           "vaultWelcomeDialogDescription": f"Conserva tutte le tue password e le informazioni personali nella cassaforte {APP}. Ti mostriamo come funziona."},
+})
+
 # 3. immagini
 img = b.path("apps/web/src/images/")
 ldark, lwhite = (os.path.join(b.br, n) for n in ("logo-dark.svg", "logo-white.svg"))
@@ -49,6 +55,7 @@ b.png(lwhite, 760, img + "register-layout/logo-horizontal-white.png")
 b.png(ldark, 380, img + "logo-dark@2x.png")
 b.png(lwhite, 380, img + "logo-white@2x.png")
 b.run("cp", b.icon, img + "icon-white.svg")
+b.banner_png(img + "welcome-dialog-graphic.png", 2440, 904)
 b.png(b.icon, 256, img + "icon-dark.png")
 b.png(b.icon, 256, img + "icon-white.png")
 for size, name in ((192, "android-chrome-192x192"), (512, "android-chrome-512x512"), (180, "apple-touch-icon"),
