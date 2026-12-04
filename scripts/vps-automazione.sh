@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Réduit - installa lo strumento reduit-cliente e la conferma automatica dei membri (ogni 15 minuti).
+# Réduit - installa lo strumento reduit-cliente e la passata automatica ogni 15 minuti
+# (conferma dei membri; con REDUIT_SEGRETO impostato anche la sincronizzazione col portale).
 # Uso (root):  bash vps-automazione.sh
 set -euo pipefail
 REF="${REDUIT_REF:-main}"
@@ -26,8 +27,30 @@ EOF
   echo "➜ creato $CONF: completalo con  nano $CONF"
 fi
 
-cat > /etc/cron.d/reduit-conferma <<'EOF'
-# Réduit: conferma automatica dei membri che hanno accettato l'invito
-*/15 * * * * root /usr/local/bin/reduit-cliente conferma >> /var/log/reduit-cliente.log 2>&1
+if ! grep -q '^PORTALE_PONTE=' "$CONF"; then
+  cat >> "$CONF" <<'EOF'
+# ponte col portale (uguali a REDUIT_SEGRETO e REDUIT_TRASPORTO del file dei segreti del portale)
+PORTALE_PONTE=https://www.infoservicelab.it/reduit-ponte.asp
+REDUIT_SEGRETO=
+REDUIT_TRASPORTO=
 EOF
-echo "✔ conferma automatica ogni 15 minuti (log: /var/log/reduit-cliente.log)"
+  echo "➜ aggiunte a $CONF le voci del ponte col portale (vuote: sincronizzazione spenta)"
+fi
+
+# passata ogni 15 minuti: con REDUIT_SEGRETO impostato sincronizza col portale (e conferma i membri),
+# altrimenti solo conferma dei membri che hanno accettato l'invito
+rm -f /etc/cron.d/reduit-conferma
+cat > /usr/local/bin/reduit-passata <<EOF
+#!/bin/sh
+if grep -Eq '^REDUIT_SEGRETO=.{32,}' $CONF; then
+  exec /usr/local/bin/reduit-cliente sincronizza
+else
+  exec /usr/local/bin/reduit-cliente conferma
+fi
+EOF
+chmod 700 /usr/local/bin/reduit-passata
+cat > /etc/cron.d/reduit-cliente <<'EOF'
+# Réduit: passata automatica (vedi /usr/local/bin/reduit-passata)
+*/15 * * * * root /usr/local/bin/reduit-passata >> /var/log/reduit-cliente.log 2>&1
+EOF
+echo "✔ passata automatica ogni 15 minuti (log: /var/log/reduit-cliente.log)"

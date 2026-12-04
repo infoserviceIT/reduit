@@ -7,6 +7,9 @@ Uso (root, sulla VPS):
   reduit-cliente conferma                               conferma i membri che hanno accettato l'invito
   reduit-cliente elenco                                 organizzazioni e stato dei membri
   reduit-cliente ripara                                 converte chiavi create da versioni precedenti (vedi cmd_ripara)
+  reduit-cliente sincronizza [--prova]                  portale -> Reduit: crea le organizzazioni richieste dal portale
+                                                       (pagina Area riservata, Reduit) e copia gli accessi remoti del
+                                                       portale nella raccolta "Servizio Infoservice". --prova: non scrive
 
 Configurazione: /root/.reduit-automazione (chmod 600), righe CHIAVE=valore:
   REDUIT_URL=https://reduit.infoservicelab.it
@@ -15,6 +18,10 @@ Configurazione: /root/.reduit-automazione (chmod 600), righe CHIAVE=valore:
   BW_CLIENTSECRET=xxxxxxxx
   BW_PASSWORD=master password dell'account automazione
   REDUIT_OWNER_EMAIL=federico.copeta@gmail.com   (invitato come Proprietario in ogni organizzazione)
+  per "sincronizza" (uguali alle voci del file dei segreti del portale):
+  PORTALE_PONTE=https://www.infoservicelab.it/reduit-ponte.asp
+  REDUIT_SEGRETO=...        (firma delle richieste, almeno 32 caratteri)
+  REDUIT_TRASPORTO=...      (cifratura delle password in viaggio, almeno 32 caratteri)
 
 Crittografia compatibile Bitwarden (zero-knowledge): le chiavi delle organizzazioni sono generate e
 cifrate qui, il server riceve solo dati cifrati. Richiede: python3-cryptography (argon2 solo se l'account usa Argon2).
@@ -24,6 +31,8 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
+import time
 import sys
 import urllib.error
 import urllib.parse
@@ -46,9 +55,12 @@ b64e = lambda b: base64.b64encode(b).decode()
 b64d = base64.b64decode
 
 
+class Errore(Exception):
+    pass
+
+
 def die(msg):
-    print(f"\033[1;31mERRORE: {msg}\033[0m", file=sys.stderr)
-    sys.exit(1)
+    raise Errore(msg)
 
 
 # ---------------------------------------------------------------- crittografia
@@ -159,6 +171,11 @@ class Reduit:
         self.private_key = serialization.load_der_private_key(self.user_key.decrypt(p["privateKey"]), None)
         self.orgs = {o["name"]: o for o in p.get("organizations", [])}
 
+    def refresh(self):
+        self.profile = self.req("GET", "/api/accounts/profile")
+        p = {k[0].lower() + k[1:]: v for k, v in self.profile.items()}
+        self.orgs = {o["name"]: o for o in p.get("organizations", [])}
+
     def public_key_b64(self):
         return b64e(self.private_key.public_key().public_bytes(
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
@@ -187,6 +204,205 @@ class Reduit:
     def collections(self, org_id, org_key):
         cols = self.req("GET", f"/api/organizations/{org_id}/collections").get("data", [])
         return {org_key.decrypt(c["name"]).decode(): c for c in cols}
+
+
+# ---------------------------------------------------------------- ponte col portale
+class Ponte:
+    """Chiamate firmate a reduit-ponte.asp (stesso schema di fortlink-ponte.asp)."""
+
+    def __init__(self, conf):
+        self.url = conf.get("PORTALE_PONTE", "https://www.infoservicelab.it/reduit-ponte.asp")
+        self.segreto = conf.get("REDUIT_SEGRETO", "").strip()
+        tr = conf.get("REDUIT_TRASPORTO", "").strip()
+        if len(self.segreto) < 32 or len(tr) < 32:
+            die(f"{CONF}: REDUIT_SEGRETO e REDUIT_TRASPORTO servono per sincronizza (almeno 32 caratteri)")
+        self.k_trasporto = hashlib.sha256(tr.encode()).digest()
+
+    def chiama(self, azione, dati=None):
+        corpo = json.dumps(dati or {}, ensure_ascii=True, separators=(",", ":"))
+        orario, nonce = str(int(time.time())), secrets.token_hex(16)
+        firma = hmac.new(self.segreto.encode(), f"{orario}\n{nonce}\n{azione}\n{corpo}".encode(), hashlib.sha256).hexdigest()
+        r = urllib.request.Request(self.url, data=corpo.encode(), method="POST", headers={
+            "Content-Type": "application/json", "X-RD-Time": orario, "X-RD-Nonce": nonce,
+            "X-RD-Azione": azione, "X-RD-Firma": firma})
+        try:
+            with urllib.request.urlopen(r, timeout=60) as resp:
+                return json.loads(resp.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                die(f"il portale ha rifiutato '{azione}' (404): controlla REDUIT_IP, i segreti e l'orologio. "
+                    "Il motivo e' nel registro accessi_log del portale (azione reduit_ponte)")
+            die(f"portale, azione {azione}: HTTP {e.code} {e.read().decode()[:300]}")
+        except urllib.error.URLError as e:
+            die(f"portale non raggiungibile: {e.reason}")
+
+    def apri(self, v):
+        """t1$<iv>$<dati> (AES-256-CBC, chiave SHA-256 di REDUIT_TRASPORTO) -> testo"""
+        if not v:
+            return ""
+        parti = v.split("$")
+        if len(parti) != 3 or parti[0] != "t1":
+            die("password dal portale in un formato inatteso")
+        d = Cipher(algorithms.AES(self.k_trasporto), modes.CBC(b64d(parti[1]))).decryptor()
+        u = padding.PKCS7(128).unpadder()
+        return (u.update(d.update(b64d(parti[2])) + d.finalize()) + u.finalize()).decode()
+
+
+CAMPO_ID = "portale_id"
+
+
+def voce_da_accesso(a, pw):
+    """valori in chiaro della voce Reduit per un accesso del portale"""
+    tipo, et, idr = (a.get("tipo") or "").strip(), (a.get("etichetta") or "").strip(), (a.get("id_remoto") or "").strip()
+    nome = " - ".join(x for x in (tipo, et or idr) if x) or f"Accesso {a['id']}"
+    if a.get("sede"):
+        nome += f" ({a['sede'].strip()})"
+    uri = ""
+    if tipo.lower() == "pannello web" and idr and " " not in idr:
+        uri = idr if idr.lower().startswith(("http://", "https://")) else "http://" + idr
+    elif tipo.lower() == "anydesk" and idr:
+        uri = "anydesk:" + idr.replace(" ", "")
+    elif tipo.lower() in ("rustdesk", "fortlink") and idr:
+        uri = "rustdesk://" + idr.replace(" ", "")
+    campi = [(CAMPO_ID, str(a["id"]), 1)]
+    if idr:
+        campi.append(("ID remoto" if tipo.lower() != "pannello web" else "Indirizzo", idr, 0))
+    if tipo:
+        campi.append(("Tipo", tipo, 0))
+    note = (a.get("note") or "").strip()
+    note = (note + "\n\n" if note else "") + "Copiato dal portale Infoservice: le modifiche si fanno nel portale."
+    return {"nome": nome, "utente": (a.get("utente") or "").strip(), "pw": pw, "uri": uri, "note": note, "campi": campi}
+
+
+def cifra_voce(k, v):
+    return {
+        "name": k.enc_str(v["nome"]), "notes": k.enc_str(v["note"]),
+        "login": {"username": k.enc_str(v["utente"]) if v["utente"] else None,
+                  "password": k.enc_str(v["pw"]) if v["pw"] else None,
+                  "uris": [{"uri": k.enc_str(v["uri"]), "match": None}] if v["uri"] else None, "totp": None},
+        "fields": [{"name": k.enc_str(n), "value": k.enc_str(x), "type": t, "linkedId": None} for n, x, t in v["campi"]],
+    }
+
+
+def leggi_voce(k, c):
+    """voce Reduit cifrata -> stessi valori in chiaro di voce_da_accesso (per vedere se e' cambiata)"""
+    dec = lambda x: k.decrypt(x).decode() if x else ""
+    c = {kk[0].lower() + kk[1:]: vv for kk, vv in c.items()}
+    lg = {kk[0].lower() + kk[1:]: vv for kk, vv in (c.get("login") or {}).items()}
+    uris = lg.get("uris") or []
+    campi = []
+    for f in c.get("fields") or []:
+        f = {kk[0].lower() + kk[1:]: vv for kk, vv in f.items()}
+        campi.append((dec(f.get("name")), dec(f.get("value")), f.get("type")))
+    uri = ""
+    if uris:
+        u0 = {kk[0].lower() + kk[1:]: vv for kk, vv in uris[0].items()}
+        uri = dec(u0.get("uri"))
+    return {"nome": dec(c.get("name")), "utente": dec(lg.get("username")), "pw": dec(lg.get("password")),
+            "uri": uri, "note": dec(c.get("notes")), "campi": campi}
+
+
+def sincronizza_org(api, ponte, az, org, prova):
+    """copia gli accessi del portale di un'azienda nella raccolta Servizio. Restituisce (voci, messaggio)."""
+    k = api.org_key(org)
+    oid = org["id"]
+    servizio = api.collections(oid, k).get(SERVIZIO)
+    if not servizio:
+        die(f"raccolta '{SERVIZIO}' non trovata")
+    acc = ponte.chiama("accessi", {"azienda_id": az})["accessi"]
+    # voci gia' copiate: solo quelle della raccolta Servizio con il campo portale_id
+    esistenti, cestino = {}, {}
+    for c in api.req("GET", f"/api/ciphers/organization-details?organizationId={oid}").get("data", []):
+        if servizio["id"] not in (c.get("collectionIds") or []):
+            continue
+        for f in c.get("fields") or []:
+            try:
+                if k.decrypt(f["name"]).decode() == CAMPO_ID:
+                    (cestino if c.get("deletedDate") else esistenti)[k.decrypt(f["value"]).decode()] = c
+            except Errore:
+                pass
+    nuove = mod = cest = err = 0
+    visti = set()
+    for a in acc:
+        pid = str(a["id"])
+        if a.get("errore"):
+            err += 1
+            visti.add(pid)   # password illeggibile: la voce che c'e' resta com'e'
+            print(f"   ! accesso {pid}: {a['errore']}")
+            continue
+        if not a.get("attivo"):
+            continue
+        visti.add(pid)
+        v = voce_da_accesso(a, ponte.apri(a.get("pw")))
+        c = esistenti.get(pid)
+        if c is None and pid in cestino:
+            # riattivato nel portale: la voce torna dal cestino invece di essere creata di nuovo
+            c = cestino[pid]
+            print(f"   ^ {v['nome']} (ripresa dal cestino)")
+            if not prova:
+                api.req("PUT", f"/api/ciphers/{c['id']}/restore-admin")
+            esistenti[pid] = c
+        corpo = dict(cifra_voce(k, v), type=1, organizationId=oid, folderId=None, favorite=False,
+                     reprompt=0, encryptedFor=api.profile["id"])
+        if c is None:
+            nuove += 1
+            print(f"   + {v['nome']}")
+            if not prova:
+                api.req("POST", "/api/ciphers/create", {"cipher": corpo, "collectionIds": [servizio["id"]]})
+        elif leggi_voce(k, c) != v:
+            mod += 1
+            print(f"   ~ {v['nome']}")
+            if not prova:
+                api.req("PUT", f"/api/ciphers/{c['id']}/admin", dict(corpo, collectionIds=[servizio["id"]]))
+    for pid, c in esistenti.items():
+        if pid not in visti:
+            cest += 1
+            print(f"   - {leggi_voce(k, c)['nome']} (nel cestino: disattivato o tolto dal portale)")
+            if not prova:
+                api.req("PUT", f"/api/ciphers/{c['id']}/delete-admin")
+    tot = len(esistenti) + nuove - cest
+    msg = f"{nuove} nuove, {mod} aggiornate, {cest} nel cestino" + (f", {err} password non leggibili" if err else "")
+    return tot, msg
+
+
+def cmd_sincronizza(api, conf, prova=False):
+    ponte = Ponte(conf)
+    if prova:
+        print("(prova: non scrivo niente, ne' in Reduit ne' nel portale)")
+    # 1. attivazioni chieste dal portale (un amministratore ha premuto "Attiva": e' il via libera all'invito)
+    for r in ponte.chiama("richieste").get("richieste", []):
+        nome, email = r["nome"].strip(), r["email"].strip()
+        print(f"==> Attivazione richiesta: {nome} (referente {email})")
+        if prova:
+            continue
+        try:
+            org_id = cmd_crea(api, conf, nome, email)
+            ponte.chiama("esito", {"azienda_id": r["azienda_id"], "ok": True, "org_id": org_id,
+                                   "messaggio": f"organizzazione creata, invito a {email}"})
+        except Errore as e:
+            print(f"\033[1;31m   errore: {e}\033[0m")
+            ponte.chiama("esito", {"azienda_id": r["azienda_id"], "ok": False, "messaggio": str(e)[:390]})
+        api.refresh()
+    # 2. accessi del portale -> raccolta Servizio Infoservice
+    per_id = {o["id"]: o for o in api.orgs.values()}
+    for r in ponte.chiama("attivi").get("attivi", []):
+        print(f"==> {r['nome']}")
+        org = per_id.get(r.get("org_id"))
+        try:
+            if org is None:
+                die("organizzazione non trovata (cancellata, o l'account automazione non ne fa parte)")
+            if org.get("type") not in (OWNER, ADMIN):
+                die("l'account automazione non e' amministratore dell'organizzazione")
+            voci, msg = sincronizza_org(api, ponte, r["azienda_id"], org, prova)
+            print(f"   {msg}")
+        except Errore as e:
+            voci, msg = None, f"errore: {e}"
+            print(f"\033[1;31m   {msg}\033[0m")
+        if not prova:
+            ponte.chiama("sincronizzato", {"azienda_id": r["azienda_id"], "voci": voci, "messaggio": msg[:390]})
+    # 3. membri che hanno accettato l'invito (stesso accesso: un solo login ogni passata)
+    if not prova:
+        cmd_conferma(api, conf)
 
 
 # ---------------------------------------------------------------- comandi
@@ -232,6 +448,7 @@ def cmd_crea(api, conf, name, client_email):
         "collections": [access(read_only=True, id_=servizio), access(manage=True, id_=azienda)]})
     print(f"    invitato {client_email} come Utente ({AZIENDA}: gestisce, {SERVIZIO}: sola lettura)")
     print(f"\033[1;32m✔ Organizzazione '{name}' pronta.\033[0m Dopo l'accettazione degli inviti: reduit-cliente conferma")
+    return org_id
 
 
 def cmd_conferma(api, conf):
@@ -304,15 +521,20 @@ def load_conf():
 
 def main():
     a = sys.argv[1:]
-    if not a or a[0] not in ("crea", "conferma", "elenco", "ripara") or (a[0] == "crea" and len(a) != 3):
+    if not a or a[0] not in ("crea", "conferma", "elenco", "ripara", "sincronizza") or (a[0] == "crea" and len(a) != 3):
         print(__doc__.split("Configurazione:")[0])
         sys.exit(2)
-    conf = load_conf()
-    api = Reduit(conf)
-    {"crea": lambda: cmd_crea(api, conf, a[1], a[2]),
-     "conferma": lambda: cmd_conferma(api, conf),
-     "elenco": lambda: cmd_elenco(api, conf),
-     "ripara": lambda: cmd_ripara(api, conf, os.environ.get("REDUIT_DB", "/opt/reduit/data/db.sqlite3"))}[a[0]]()
+    try:
+        conf = load_conf()
+        api = Reduit(conf)
+        {"crea": lambda: cmd_crea(api, conf, a[1], a[2]),
+         "conferma": lambda: cmd_conferma(api, conf),
+         "elenco": lambda: cmd_elenco(api, conf),
+         "sincronizza": lambda: cmd_sincronizza(api, conf, "--prova" in a),
+         "ripara": lambda: cmd_ripara(api, conf, os.environ.get("REDUIT_DB", "/opt/reduit/data/db.sqlite3"))}[a[0]]()
+    except Errore as e:
+        print(f"\033[1;31mERRORE: {e}\033[0m", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
