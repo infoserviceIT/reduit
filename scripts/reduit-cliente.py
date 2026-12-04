@@ -6,6 +6,7 @@ Uso (root, sulla VPS):
                                                        + policy + inviti (proprietario Infoservice e admin cliente)
   reduit-cliente conferma                               conferma i membri che hanno accettato l'invito
   reduit-cliente elenco                                 organizzazioni e stato dei membri
+  reduit-cliente ripara                                 converte chiavi create da versioni precedenti (vedi cmd_ripara)
 
 Configurazione: /root/.reduit-automazione (chmod 600), righe CHIAVE=valore:
   REDUIT_URL=https://reduit.infoservicelab.it
@@ -158,6 +159,10 @@ class Reduit:
         self.private_key = serialization.load_der_private_key(self.user_key.decrypt(p["privateKey"]), None)
         self.orgs = {o["name"]: o for o in p.get("organizations", [])}
 
+    def public_key_b64(self):
+        return b64e(self.private_key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
+
     def org_key(self, org):
         k = org["key"]
         # chi crea l'organizzazione riceve la chiave cifrata con la propria chiave utente (tipo 2),
@@ -174,7 +179,7 @@ class Reduit:
                                       serialization.NoEncryption())
         org = self.req("POST", "/api/organizations", {
             "name": name, "billingEmail": billing_email, "planType": 0,
-            "key": self.user_key.encrypt(org_raw),
+            "key": rsa_encrypt(self.public_key_b64(), org_raw),
             "keys": {"publicKey": b64e(pub_der), "encryptedPrivateKey": org_key.encrypt(priv_der)},
             "collectionName": org_key.enc_str(SERVIZIO)})
         return org["id"] if "id" in org else org["Id"], org_key
@@ -246,6 +251,28 @@ def cmd_conferma(api, conf):
     print(f"{n} membri confermati")
 
 
+def cmd_ripara(api, conf, db="/opt/reduit/data/db.sqlite3"):
+    """Converte le chiavi organizzazione dell'account tecnico salvate nel vecchio formato (tipo 2,
+    create dalle prime versioni dello script) nel formato RSA (tipo 4) che la cassaforte web sa leggere."""
+    import shutil, sqlite3, time
+    da_riparare = {n: o for n, o in api.orgs.items() if o["key"].startswith("2.")}
+    if not da_riparare:
+        print("Nessuna chiave da riparare."); return
+    if not os.path.exists(db):
+        die(f"database non trovato: {db} (imposta REDUIT_DB)")
+    bak = f"{db}.prima-di-ripara-{time.strftime('%Y%m%d-%H%M%S')}"
+    con = sqlite3.connect(db)
+    con.execute(f"VACUUM INTO '{bak}'")
+    print(f"backup del database: {bak}")
+    uid = api.profile["id"]
+    for name, o in da_riparare.items():
+        new = rsa_encrypt(api.public_key_b64(), api.org_key(o).raw)
+        cur = con.execute("UPDATE users_organizations SET akey=? WHERE user_uuid=? AND org_uuid=?", (new, uid, o["id"]))
+        print(f"✔ {name}: chiave convertita ({cur.rowcount} riga)")
+    con.commit(); con.close()
+    print("Fatto. Esci e rientra con l'account tecnico nella cassaforte web.")
+
+
 def cmd_elenco(api, conf):
     stato = {ST_INVITED: "invitato", ST_ACCEPTED: "da confermare", ST_CONFIRMED: "confermato", -1: "revocato"}
     ruolo = {OWNER: "proprietario", ADMIN: "amministratore", USER: "utente", 4: "personalizzato"}
@@ -277,14 +304,15 @@ def load_conf():
 
 def main():
     a = sys.argv[1:]
-    if not a or a[0] not in ("crea", "conferma", "elenco") or (a[0] == "crea" and len(a) != 3):
+    if not a or a[0] not in ("crea", "conferma", "elenco", "ripara") or (a[0] == "crea" and len(a) != 3):
         print(__doc__.split("Configurazione:")[0])
         sys.exit(2)
     conf = load_conf()
     api = Reduit(conf)
     {"crea": lambda: cmd_crea(api, conf, a[1], a[2]),
      "conferma": lambda: cmd_conferma(api, conf),
-     "elenco": lambda: cmd_elenco(api, conf)}[a[0]]()
+     "elenco": lambda: cmd_elenco(api, conf),
+     "ripara": lambda: cmd_ripara(api, conf, os.environ.get("REDUIT_DB", "/opt/reduit/data/db.sqlite3"))}[a[0]]()
 
 
 if __name__ == "__main__":
