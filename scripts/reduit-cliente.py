@@ -360,8 +360,11 @@ def sincronizza_org(api, ponte, az, org, prova):
             print(f"   - {leggi_voce(k, c)['nome']} (nel cestino: disattivato o tolto dal portale)")
             if not prova:
                 api.req("PUT", f"/api/ciphers/{c['id']}/delete-admin")
+    # utenti disattivati nel portale -> revocati nell'organizzazione (solo ruolo Utente; mai riattivati da soli)
+    rev = revoca_disattivati(api, ponte, az, oid, prova)
     tot = len(esistenti) + nuove - cest
-    msg = f"{nuove} nuove, {mod} aggiornate, {cest} nel cestino" + (f", {err} password non leggibili" if err else "")
+    msg = f"{nuove} nuove, {mod} aggiornate, {cest} nel cestino" + (f", {err} password non leggibili" if err else "") \
+        + (f", revocati: {', '.join(rev)}" if rev else "")
     return tot, msg
 
 
@@ -390,6 +393,27 @@ def cambia_referente(api, org, nuovo, vecchio, prova):
         else:
             fatto.append(f"{vecchio} lasciato (proprietario o amministratore)")
     return "referente: " + (", ".join(fatto) if fatto else f"{nuovo} era gia' a posto")
+
+
+ST_REVOKED = -1
+
+
+def revoca_disattivati(api, ponte, az, oid, prova):
+    """revoca i membri (ruolo Utente) la cui email appartiene a un utente del portale disattivato.
+    Chi non e' nel portale non viene toccato; la riattivazione si fa a mano dalla Console."""
+    utenti = ponte.chiama("utenti", {"azienda_id": az}).get("utenti", [])
+    disattivi = {u["email"].strip().lower() for u in utenti if u.get("email") and not u.get("attivo")}
+    attivi = {u["email"].strip().lower() for u in utenti if u.get("email") and u.get("attivo")}
+    revocati = []
+    for m in api.req("GET", f"/api/organizations/{oid}/users").get("data", []):
+        em = (m.get("email") or "").lower()
+        # la stessa email puo' stare su un utente disattivato e su uno attivo: vince quello attivo
+        if em in disattivi and em not in attivi and m.get("type") == USER and m.get("status") != ST_REVOKED:
+            print(f"   x revoco {em} (disattivato nel portale)")
+            if not prova:
+                api.req("PUT", f"/api/organizations/{oid}/users/{m['id']}/revoke")
+            revocati.append(em)
+    return revocati
 
 
 def cmd_sincronizza(api, conf, prova=False):
