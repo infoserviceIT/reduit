@@ -42,8 +42,24 @@ for p in ("apps/web/src/app/layouts/frontend-layout.component.html",
 # 2b. traduzioni: "Bitwarden" -> "Réduit" + dialogo di benvenuto
 b.locales("apps/web/src/locales/*/messages.json", overrides={
     "it": {"vaultWelcomeDialogTitle": f"Sei dentro! Benvenuto in {APP}",
-           "vaultWelcomeDialogDescription": f"Conserva tutte le tue password e le informazioni personali nella cassaforte {APP}. Ti mostriamo come funziona."},
+           "vaultWelcomeDialogDescription": f"Conserva tutte le tue password e le informazioni personali nella cassaforte {APP}. Ti mostriamo come funziona.",
+           # riquadro "Get started with your vault" (non tradotto upstream)
+           "getStartedWithYourVault": "Inizia a usare la tua cassaforte",
+           "onboardingChecklistSubtitle": f"Completa questi passaggi per proteggere i tuoi dati e sfruttare al meglio {APP}",
+           "onboardingCreateYourAccountTitle": "Crea il tuo account",
+           "onboardingImportYourPasswordsTitle": "Importa le tue password",
+           "onboardingImportDataSubtitle": "Risparmia tempo importando i dati da un altro gestore di password. Puoi anche aggiungere le voci a mano.",
+           "onboardingImportCta": "Importa password",
+           "onboardingInstallTheBrowserExtensionTitle": "Installa l'estensione del browser",
+           "onboardingInstallExtensionSubtitle": "Fissa l'estensione nel browser: entrerai più in fretta e salverai le password senza fatica.",
+           "onboardingInstallExtensionCta": "Installa l'estensione",
+           "onboardingTasksComplete": "$COMPLETED$ di $TOTAL$ completati",
+           "dismissThisChecklist": "Nascondi questo elenco",
+           "completed": "Completato"},
 })
+# scudo Bitwarden nel riquadro "Inizia a usare la tua cassaforte" -> scudo generico
+b.edit("apps/web/src/app/vault/individual-vault/vault-onboarding/vault-onboarding.component.html",
+       [('startIcon="bwi-bitwarden-shield"', 'startIcon="bwi-shield"')])
 
 # 3. immagini
 img = b.path("apps/web/src/images/")
