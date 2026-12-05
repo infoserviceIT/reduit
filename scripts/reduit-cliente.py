@@ -365,6 +365,33 @@ def sincronizza_org(api, ponte, az, org, prova):
     return tot, msg
 
 
+def cambia_referente(api, org, nuovo, vecchio, prova):
+    """invita il nuovo referente (Utente: Servizio in sola lettura, Azienda gestita) e toglie il vecchio.
+    Non tocca mai proprietari e amministratori; se il nuovo c'e' gia' o il vecchio non c'e' piu' salta il passo."""
+    oid, k = org["id"], api.org_key(org)
+    membri = {(m.get("email") or "").lower(): m for m in api.req("GET", f"/api/organizations/{oid}/users").get("data", [])}
+    cols = api.collections(oid, k)
+    fatto = []
+    if nuovo.lower() not in membri:
+        print(f"   + invito {nuovo} come Utente")
+        if not prova:
+            api.req("POST", f"/api/organizations/{oid}/users/invite", {
+                "emails": [nuovo], "type": USER, "accessAll": False, "groups": [], "permissions": {},
+                "accessSecretsManager": False,
+                "collections": [access(read_only=True, id_=cols[SERVIZIO]["id"]), access(manage=True, id_=cols[AZIENDA]["id"])]})
+        fatto.append(f"invitato {nuovo}")
+    v = membri.get((vecchio or "").lower())
+    if v and vecchio.lower() != nuovo.lower():
+        if v.get("type") == USER:
+            print(f"   - tolgo {vecchio}")
+            if not prova:
+                api.req("DELETE", f"/api/organizations/{oid}/users/{v['id']}")
+            fatto.append(f"tolto {vecchio}")
+        else:
+            fatto.append(f"{vecchio} lasciato (proprietario o amministratore)")
+    return "referente: " + (", ".join(fatto) if fatto else f"{nuovo} era gia' a posto")
+
+
 def cmd_sincronizza(api, conf, prova=False):
     ponte = Ponte(conf)
     if prova:
@@ -383,8 +410,21 @@ def cmd_sincronizza(api, conf, prova=False):
             print(f"\033[1;31m   errore: {e}\033[0m")
             ponte.chiama("esito", {"azienda_id": r["azienda_id"], "ok": False, "messaggio": str(e)[:390]})
         api.refresh()
-    # 2. accessi del portale -> raccolta Servizio Infoservice
     per_id = {o["id"]: o for o in api.orgs.values()}
+    # 2. cambi di referente decisi nel portale
+    for r in ponte.chiama("referenti").get("referenti", []):
+        print(f"==> Cambio referente: {r['nome']} -> {r['email']}")
+        org = per_id.get(r.get("org_id"))
+        try:
+            if org is None or org.get("type") not in (OWNER, ADMIN):
+                die("organizzazione non trovata o l'account automazione non ne e' amministratore")
+            msg, ok = cambia_referente(api, org, r["email"].strip(), (r.get("email_prec") or "").strip(), prova), True
+        except Errore as e:
+            msg, ok = f"cambio referente non riuscito: {e}", False
+            print(f"\033[1;31m   {msg}\033[0m")
+        if not prova:
+            ponte.chiama("referente_esito", {"azienda_id": r["azienda_id"], "ok": ok, "messaggio": msg[:390]})
+    # 3. accessi del portale -> raccolta Servizio Infoservice
     for r in ponte.chiama("attivi").get("attivi", []):
         print(f"==> {r['nome']}")
         org = per_id.get(r.get("org_id"))
@@ -400,7 +440,7 @@ def cmd_sincronizza(api, conf, prova=False):
             print(f"\033[1;31m   {msg}\033[0m")
         if not prova:
             ponte.chiama("sincronizzato", {"azienda_id": r["azienda_id"], "voci": voci, "messaggio": msg[:390]})
-    # 3. membri che hanno accettato l'invito (stesso accesso: un solo login ogni passata)
+    # 4. membri che hanno accettato l'invito (stesso accesso: un solo login ogni passata)
     if not prova:
         cmd_conferma(api, conf)
 
