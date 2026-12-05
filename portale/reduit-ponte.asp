@@ -87,6 +87,9 @@ Sub RD_Principale()
 		Case "attivi" : risposta = RD_Attivi()
 		Case "accessi" : risposta = RD_Accessi( dati )
 		Case "sincronizzato" : risposta = RD_Sincronizzato( dati )
+		Case "referenti" : risposta = RD_Referenti()
+		Case "utenti" : risposta = RD_Utenti( dati )
+		Case "referente_esito" : risposta = RD_ReferenteEsito( dati )
 		Case Else : RD_Errore 400, "azione sconosciuta" : Exit Sub
 	End Select
 	Response.Write risposta
@@ -101,13 +104,71 @@ Sub RD_Prepara()
 		"azienda_id int NOT NULL PRIMARY KEY, stato nvarchar(20) NOT NULL, admin_user_id int NULL, org_id nvarchar(40) NULL, " & _
 		"messaggio nvarchar(400) NULL, richiesto datetime NULL, richiesto_da int NULL, aggiornato datetime NULL, " & _
 		"sincronizzato datetime NULL, voci int NULL)", , 128
+	' (05/12/2026) cambio del referente deciso nel portale
+	rdConn.Execute "IF COL_LENGTH('reduit_clienti', 'ref_prec_email') IS NULL ALTER TABLE reduit_clienti ADD ref_prec_email nvarchar(200) NULL, ref_da_cambiare bit NULL", , 128
 End Sub
+
+' (05/12/2026) utenti del portale di un'azienda attiva (email e attivo): la VPS revoca
+' in Reduit chi e' disattivato nel portale
+Function RD_Utenti( d )
+	Dim az, rs, s, primo, n
+	az = RD_Long( RD_Campo( d, "azienda_id" ) )
+	Set rs = RD_Leggi( "SELECT COUNT(*) AS n FROM reduit_clienti WHERE azienda_id = ? AND stato = N'attivo'", Array( RD_INT, 0, az ) )
+	n = CLng( rs( "n" ) ) : rs.Close
+	If n = 0 Then RD_Errore 404, "azienda non attiva" : Exit Function
+	Set rs = RD_Leggi( "SELECT DISTINCT U.email, CASE WHEN ISNULL(U.attivo, 1) <> 0 THEN 1 ELSE 0 END AS attivo FROM users U LEFT JOIN sedi S ON S.ID = U.sede_id " & _
+		"WHERE (U.azienda_id = ? OR S.azienda_id = ?) AND U.email LIKE '%_@_%'", Array( RD_INT, 0, az, RD_INT, 0, az ) )
+	s = "" : primo = True
+	Do While Not rs.EOF
+		If Not primo Then s = s & ","
+		s = s & "{""email"":" & RD_JStr( Trim( "" & rs( "email" ) ) ) & ",""attivo"":" & RD_Se( CLng( rs( "attivo" ) ) = 1, "true", "false" ) & "}"
+		primo = False
+		rs.MoveNext
+	Loop
+	rs.Close
+	RD_Utenti = "{""utenti"":[" & s & "]}"
+End Function
+
+' cambi di referente da fare in Reduit
+Function RD_Referenti()
+	Dim rs, s, primo
+	Set rs = RD_Leggi( "SELECT r.azienda_id, r.org_id, r.ref_prec_email, az.ragsoc, u.email FROM reduit_clienti r " & _
+		"INNER JOIN aziende az ON az.ID = r.azienda_id INNER JOIN users u ON u.ID = r.admin_user_id " & _
+		"WHERE r.stato = N'attivo' AND r.ref_da_cambiare = 1", Array() )
+	s = "" : primo = True
+	Do While Not rs.EOF
+		If Not primo Then s = s & ","
+		s = s & "{""azienda_id"":" & CLng( rs( "azienda_id" ) ) & ",""org_id"":" & RD_JStr( rs( "org_id" ) ) & _
+			",""nome"":" & RD_JStr( Trim( "" & rs( "ragsoc" ) ) ) & ",""email"":" & RD_JStr( Trim( "" & rs( "email" ) ) ) & _
+			",""email_prec"":" & RD_JStr( rs( "ref_prec_email" ) ) & "}"
+		primo = False
+		rs.MoveNext
+	Loop
+	rs.Close
+	RD_Referenti = "{""referenti"":[" & s & "]}"
+End Function
+
+Function RD_ReferenteEsito( d )
+	Dim az, msg
+	az = RD_Long( RD_Campo( d, "azienda_id" ) )
+	msg = Left( RD_Testo( RD_Campo( d, "messaggio" ) ), 400 )
+	If RD_Vero( RD_Campo( d, "ok" ) ) Then
+		Call RD_Esegui( "UPDATE reduit_clienti SET ref_da_cambiare = NULL, ref_prec_email = NULL, messaggio = ?, aggiornato = GETDATE() WHERE azienda_id = ?", _
+			Array( RD_WSTR, 400, msg, RD_INT, 0, az ) )
+	Else
+		Call RD_Esegui( "UPDATE reduit_clienti SET messaggio = ?, aggiornato = GETDATE() WHERE azienda_id = ?", Array( RD_WSTR, 400, msg, RD_INT, 0, az ) )
+	End If
+	Call RD_Log( "reduit_referente", Left( "Reduit azienda " & az & ": " & msg, 200 ) )
+	RD_ReferenteEsito = "{""ok"":true}"
+End Function
 
 '--------------------------------------------------------------------------
 ' AZIONI
 '--------------------------------------------------------------------------
 Function RD_Richieste()
 	Dim rs, s, primo
+	' nome dell'organizzazione in Reduit = ragione sociale completa (la vede anche il cliente);
+	' il nome breve (ragsocB) si usa solo nelle pagine del portale
 	Set rs = RD_Leggi( "SELECT r.azienda_id, az.ragsoc, u.email, u.nome, u.cognome FROM reduit_clienti r " & _
 		"INNER JOIN aziende az ON az.ID = r.azienda_id LEFT JOIN users u ON u.ID = r.admin_user_id " & _
 		"WHERE r.stato = N'richiesto' ORDER BY r.richiesto", Array() )

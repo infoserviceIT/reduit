@@ -43,16 +43,32 @@ Function Rdp_Esegui( sql )
 End Function
 
 Sub Rdp_Prepara()
-	If Application( "rdp_prepara_ok" ) = "1" Then Exit Sub
+	If Application( "rdp_prepara_ok" ) = "2" Then Exit Sub
 	If Rdp_Esegui( "IF OBJECT_ID('reduit_clienti', 'U') IS NULL CREATE TABLE reduit_clienti (" & _
 		"azienda_id int NOT NULL PRIMARY KEY, stato nvarchar(20) NOT NULL, admin_user_id int NULL, org_id nvarchar(40) NULL, " & _
 		"messaggio nvarchar(400) NULL, richiesto datetime NULL, richiesto_da int NULL, aggiornato datetime NULL, " & _
-		"sincronizzato datetime NULL, voci int NULL)" ) = "" Then
+		"sincronizzato datetime NULL, voci int NULL)" ) = "" And _
+	   Rdp_Esegui( "IF COL_LENGTH('reduit_clienti', 'ref_prec_email') IS NULL ALTER TABLE reduit_clienti ADD ref_prec_email nvarchar(200) NULL, ref_da_cambiare bit NULL" ) = "" Then
 		Application.Lock
-		Application( "rdp_prepara_ok" ) = "1"
+		Application( "rdp_prepara_ok" ) = "2"
 		Application.Unlock
 	End If
 End Sub
+
+' (05/12/2026) pagina di accesso di Reduit con l'email dell'utente del portale gia' scritta
+Function Rdp_UrlAccesso()
+	Dim em
+	em = ""
+	On Error Resume Next
+	em = Trim( "" & Ismdb_Drecset( "SELECT email FROM users WHERE ID = " & Rdp_Long( Session( "Is_login_user_id" ) ) )( 0 ) )
+	Err.Clear
+	On Error Goto 0
+	If InStr( em, "@" ) > 1 Then
+		Rdp_UrlAccesso = RDP_URL & "/#/login?email=" & Server.URLEncode( em )
+	Else
+		Rdp_UrlAccesso = RDP_URL
+	End If
+End Function
 
 Function Rdp_Link( extra )
 	Rdp_Link = "Default.asp?np=Area%20riservata&nsp=Reduit" & extra
@@ -71,11 +87,42 @@ Function Rdp_Stato( s )
 	End Select
 End Function
 
-' utenti attivi con email di un'azienda (diretti o tramite la sede)
+' utenti attivi con email di un'azienda (diretti o tramite la sede); senza ORDER BY
+' perche' serve anche come sottoquery (SQL Server non lo accetta li')
 Function Rdp_UtentiSql( az )
 	Rdp_UtentiSql = "SELECT U.ID, U.nome, U.cognome, U.email FROM users U LEFT JOIN sedi S ON S.ID = U.sede_id " & _
 		"WHERE (U.azienda_id = " & Rdp_Long( az ) & " OR S.azienda_id = " & Rdp_Long( az ) & ") AND U.attivo <> 0 " & _
-		"AND U.email LIKE '%_@_%._%' ORDER BY U.cognome, U.nome"
+		"AND U.email LIKE '%_@_%._%'"
+End Function
+
+' nome breve dell'azienda (quello di rapportini e fatture): espressione SQL sulla
+' tabella con alias "az". La colonna si cerca una volta sola fra quelle di aziende.
+Function Rdp_NomeSql()
+	Dim c, rs
+	' (05/12/2026) nome breve di rapportini e fatture: aziende.ragsocB
+	Rdp_NomeSql = "COALESCE(NULLIF(LTRIM(RTRIM(az.ragsocB)), ''), az.ragsoc)"
+	Exit Function
+	c = "" & Application( "rdp_col_breve" )
+	If c = "" Then
+		c = "-"
+		On Error Resume Next
+		Set rs = Ismdb_Drecset( "SELECT TOP 1 name FROM sys.columns WHERE object_id = OBJECT_ID('aziende') AND " & _
+			"(name LIKE '%brev%' OR name LIKE '%sigla%' OR name LIKE '%cort%' OR name = 'nome') ORDER BY CASE WHEN name LIKE '%brev%' THEN 0 ELSE 1 END" )
+		If Err.Number = 0 Then
+			If Not rs.EOF Then c = "" & rs( "name" )
+			rs.Close
+		End If
+		Err.Clear
+		On Error Goto 0
+		Application.Lock
+		Application( "rdp_col_breve" ) = c
+		Application.Unlock
+	End If
+	If c = "-" Then
+		Rdp_NomeSql = "az.ragsoc"
+	Else
+		Rdp_NomeSql = "COALESCE(NULLIF(LTRIM(RTRIM(az.[" & c & "])), ''), az.ragsoc)"
+	End If
 End Function
 
 '--------------------------------------------------------------------------
@@ -112,7 +159,7 @@ Sub Rdp_Istruzioni()
 	<div class="box">
 		<h3>Come si usa</h3>
 		<ul>
-			<li><b>Dal browser:</b> <a href="<%= RDP_URL %>" target="_blank" rel="noopener"><%= RDP_URL %></a>, con la tua email e la tua password principale di R&eacute;duit (non &egrave; quella del portale).</li>
+			<li><b>Dal browser:</b> <a href="<%= Rdp_H( Rdp_UrlAccesso() ) %>" target="_blank" rel="noopener"><%= RDP_URL %></a>, con la tua email e la tua password principale di R&eacute;duit (non &egrave; quella del portale).</li>
 			<li><b>Programma per Windows e Mac:</b> <a href="<%= Rdp_H( dl ) %>" target="_blank" rel="noopener">scarica R&eacute;duit</a> (gi&agrave; collegato al server di Infoservice).</li>
 			<li><b>Estensione del browser</b> (compila le password nei siti): installa l'estensione ufficiale <i>Bitwarden</i> per
 				<a href="https://chromewebstore.google.com/detail/nngceckbapebfimnlniiiahkandclblb" target="_blank" rel="noopener">Chrome</a>,
@@ -151,7 +198,7 @@ Sub Rdp_Cliente()
 			gli accessi che Infoservice usa per l'assistenza (server, AnyDesk, FortLink...): sono aggiornati in automatico.
 			Nella raccolta <b>Azienda</b> potete salvare le vostre password.</p>
 			<% If ref <> "" Then %><p class="g">Referente per l'azienda: <%= Rdp_H( ref ) %>. Per aggiungere colleghi chiedi a lui o a Infoservice.</p><% End If %>
-			<p style="margin:14px 0 4px;"><a class="grande" href="<%= RDP_URL %>" target="_blank" rel="noopener">&#128274; Apri la cassaforte</a></p>
+			<p style="margin:14px 0 4px;"><a class="grande" href="<%= Rdp_H( Rdp_UrlAccesso() ) %>" target="_blank" rel="noopener">&#128274; Apri la cassaforte</a></p>
 		<% ElseIf stato = "richiesto" Then %>
 			<p>Stiamo preparando la cassaforte della tua azienda: entro pochi minuti il referente riceve un'email di invito da R&eacute;duit.</p>
 		<% Else %>
@@ -211,10 +258,37 @@ Sub Rdp_GestisciPost( ByRef msgOk, ByRef msgErr )
 			Else
 				msgErr = e
 			End If
+		Case "referente"
+			' (05/12/2026) nuovo referente: la VPS invita il nuovo e toglie il vecchio alla prossima passata
+			uid = Rdp_Long( Request.Form( "uid" ) )
+			If stato <> "attivo" Then msgErr = "Il referente si cambia solo per un'azienda con R&eacute;duit attivo." : Exit Sub
+			n = 0
+			On Error Resume Next
+			n = Rdp_Long( Ismdb_Drecset( "SELECT COUNT(*) FROM (" & Rdp_UtentiSql( az ) & ") X WHERE X.ID = " & uid )( 0 ) )
+			Err.Clear
+			On Error Goto 0
+			If n = 0 Then msgErr = "Scegli il nuovo referente fra gli utenti dell'azienda con un'email." : Exit Sub
+			' email del referente di adesso (se c'era gia' un cambio in corso resta quella di partenza)
+			e = Rdp_Esegui( "UPDATE r SET ref_prec_email = CASE WHEN r.ref_da_cambiare = 1 THEN r.ref_prec_email ELSE u.email END, " & _
+				"admin_user_id = " & uid & ", ref_da_cambiare = 1, aggiornato = GETDATE() FROM reduit_clienti r LEFT JOIN users u ON u.ID = r.admin_user_id " & _
+				"WHERE r.azienda_id = " & az )
+			If e = "" Then
+				msgOk = "Cambio del referente registrato: alla prossima passata della VPS (entro 15 minuti) il nuovo riceve l'invito e il vecchio viene tolto dall'organizzazione."
+				Call IsLogDb2( LOG_MODIFICATO, "reduit", az, "cambio referente, nuovo " & uid )
+			Else
+				msgErr = e
+			End If
 		Case "annulla"
-			If stato <> "richiesto" And stato <> "errore" Then msgErr = "Si pu&ograve; annullare solo una richiesta non ancora eseguita." : Exit Sub
-			e = Rdp_Esegui( "DELETE FROM reduit_clienti WHERE azienda_id = " & az & " AND stato IN (N'richiesto', N'errore')" )
-			If e = "" Then msgOk = "Richiesta annullata." Else msgErr = e
+			' anche un'azienda attiva: la toglie solo dal portale (l'organizzazione in Reduit
+			' resta com'e'; si elimina a mano dalla Console di amministrazione)
+			If stato = "" Then msgErr = "Azienda non presente nell'elenco." : Exit Sub
+			e = Rdp_Esegui( "DELETE FROM reduit_clienti WHERE azienda_id = " & az )
+			If e = "" Then
+				msgOk = "Azienda tolta dall'elenco: la VPS non la sincronizza pi&ugrave;."
+				Call IsLogDb2( LOG_MODIFICATO, "reduit", az, "tolta dall'elenco (stato " & stato & ")" )
+			Else
+				msgErr = e
+			End If
 		Case Else
 			msgErr = "Azione sconosciuta."
 	End Select
@@ -235,20 +309,30 @@ Sub Rdp_Amministratori()
 			<tr><th>Azienda</th><th>Stato</th><th>Referente</th><th>Richiesto</th><th>Ultima sincronizzazione</th><th>Voci</th><th>Messaggio</th><th></th></tr>
 			<%
 			nRighe = 0
-			Set rs = Ismdb_Drecset( "SELECT r.*, az.ragsoc, u.nome, u.cognome, u.email FROM reduit_clienti r INNER JOIN aziende az ON az.ID = r.azienda_id " & _
-				"LEFT JOIN users u ON u.ID = r.admin_user_id ORDER BY az.ragsoc" )
+			Set rs = Ismdb_Drecset( "SELECT r.*, " & Rdp_NomeSql() & " AS ragsoc, u.nome, u.cognome, u.email FROM reduit_clienti r INNER JOIN aziende az ON az.ID = r.azienda_id " & _
+				"LEFT JOIN users u ON u.ID = r.admin_user_id ORDER BY 2" )
 			Do While Not rs.EOF
 				nRighe = nRighe + 1
 				%>
 				<tr>
 					<td><b><%= Rdp_H( rs( "ragsoc" ) ) %></b></td>
 					<td><%= Rdp_Stato( rs( "stato" ) ) %></td>
-					<td><%= Rdp_H( Trim( rs( "nome" ) & " " & rs( "cognome" ) ) ) %><br><span class="g"><%= Rdp_H( rs( "email" ) ) %></span></td>
+					<td><%= Rdp_H( Trim( rs( "nome" ) & " " & rs( "cognome" ) ) ) %><br><span class="g"><%= Rdp_H( rs( "email" ) ) %></span>
+						<% If rs( "ref_da_cambiare" ) = True Then %><br><span class="st att">cambio in corso</span><% End If %>
+						<% If rs( "stato" ) = "attivo" Then %><br><a href="<%= Rdp_Link( "&ref=" & rs( "azienda_id" ) ) %>#referente">cambia referente</a><% End If %></td>
 					<td><%= Rdp_Data( rs( "richiesto" ) ) %></td>
 					<td><%= Rdp_Data( rs( "sincronizzato" ) ) %></td>
 					<td><%= Rdp_H( rs( "voci" ) ) %></td>
 					<td class="g"><%= Rdp_H( rs( "messaggio" ) ) %></td>
 					<td>
+						<% If rs( "stato" ) = "attivo" Then %>
+						<form method="post" action="<%= Rdp_Link( "" ) %>" style="margin:0;"
+							  onsubmit="return confirm('Togliere questa azienda dall\'elenco?\nLa VPS smette di sincronizzare le password. L\'organizzazione in Reduit NON viene eliminata: se serve, eliminala a mano dalla Console di amministrazione.');">
+							<input type="hidden" name="tok" value="<%= tok %>"><input type="hidden" name="rd_azione" value="annulla">
+							<input type="hidden" name="az" value="<%= rs( "azienda_id" ) %>">
+							<input type="submit" class="ArearisFormTableButton" value="Togli">
+						</form>
+						<% End If %>
 						<% If rs( "stato" ) = "richiesto" Or rs( "stato" ) = "errore" Then %>
 						<form method="post" action="<%= Rdp_Link( "" ) %>" style="margin:0;">
 							<input type="hidden" name="tok" value="<%= tok %>"><input type="hidden" name="rd_azione" value="annulla">
@@ -272,6 +356,50 @@ Sub Rdp_Amministratori()
 		(Accessi remoti) nella raccolta <i>Servizio Infoservice</i> dell'organizzazione. Le voci aggiunte a mano in R&eacute;duit non vengono toccate.</p>
 	</div>
 
+	<%
+	' (05/12/2026) cambio del referente di un'azienda attiva
+	Dim ref, refNome
+	ref = Rdp_Long( Request.QueryString( "ref" ) )
+	If ref > 1 Then
+		refNome = ""
+		Set rs = Ismdb_Drecset( "SELECT " & Rdp_NomeSql() & " AS n FROM reduit_clienti r INNER JOIN aziende az ON az.ID = r.azienda_id WHERE r.stato = N'attivo' AND r.azienda_id = " & ref )
+		If Not rs.EOF Then refNome = "" & rs( "n" )
+		rs.Close
+		If refNome <> "" Then
+		%>
+		<div class="box" id="referente">
+			<h3>Cambia referente &middot; <%= Rdp_H( refNome ) %></h3>
+			<form method="post" action="<%= Rdp_Link( "" ) %>" style="margin:0;"
+				  onsubmit="return confirm('Cambio il referente?\nAlla prossima passata della VPS il nuovo referente riceve una EMAIL di invito da Reduit e quello di adesso viene tolto dall\'organizzazione (le sue password personali restano sue).');">
+				<input type="hidden" name="tok" value="<%= tok %>"><input type="hidden" name="rd_azione" value="referente">
+				<input type="hidden" name="az" value="<%= ref %>">
+				Nuovo referente:
+				<select name="uid">
+					<%
+					nRighe = 0
+					Set rs = Ismdb_Drecset( Rdp_UtentiSql( ref ) & " ORDER BY U.cognome, U.nome" )
+					Do While Not rs.EOF
+						nRighe = nRighe + 1
+						%><option value="<%= rs( "ID" ) %>"><%= Rdp_H( Trim( rs( "cognome" ) & " " & rs( "nome" ) ) & " - " & rs( "email" ) ) %></option><%
+						rs.MoveNext
+					Loop
+					rs.Close
+					%>
+				</select>
+				<% If nRighe > 0 Then %>
+					<input type="submit" class="ArearisFormTableButton" value="Cambia">
+				<% Else %>
+					<span class="msg-ko" style="display:inline-block;">Nessun utente attivo con email in questa azienda: aggiungilo da Anagrafiche, Utenti.</span>
+				<% End If %>
+				<a href="<%= Rdp_Link( "" ) %>">annulla</a>
+				<br><span class="g">Se il nuovo referente &egrave; gi&agrave; nell'organizzazione non riceve un altro invito; se quello di prima &egrave; gi&agrave; stato tolto a mano, la VPS aggiorna solo il portale.</span>
+			</form>
+		</div>
+		<%
+		End If
+	End If
+	%>
+
 	<div class="box">
 		<h3>Attiva R&eacute;duit per un'azienda</h3>
 		<form method="get" action="Default.asp" style="margin:0 0 10px;">
@@ -280,7 +408,7 @@ Sub Rdp_Amministratori()
 			<select name="az" onchange="this.form.submit();">
 				<option value="0">-- scegli --</option>
 				<%
-				Set rs = Ismdb_Drecset( "SELECT ID, ragsoc FROM aziende WHERE ID > 1 AND ID NOT IN (SELECT azienda_id FROM reduit_clienti WHERE stato IN (N'attivo', N'richiesto')) ORDER BY ragsoc" )
+				Set rs = Ismdb_Drecset( "SELECT az.ID, " & Rdp_NomeSql() & " AS ragsoc FROM aziende az WHERE az.ID > 1 AND az.ID NOT IN (SELECT azienda_id FROM reduit_clienti WHERE stato IN (N'attivo', N'richiesto')) ORDER BY 2" )
 				Do While Not rs.EOF
 					%><option value="<%= rs( "ID" ) %>"<% If CLng( rs( "ID" ) ) = az Then Response.Write " selected" %>><%= Rdp_H( rs( "ragsoc" ) ) %></option><%
 					rs.MoveNext
@@ -299,7 +427,7 @@ Sub Rdp_Amministratori()
 			<select name="uid">
 				<%
 				nRighe = 0
-				Set rs = Ismdb_Drecset( Rdp_UtentiSql( az ) )
+				Set rs = Ismdb_Drecset( Rdp_UtentiSql( az ) & " ORDER BY U.cognome, U.nome" )
 				Do While Not rs.EOF
 					nRighe = nRighe + 1
 					%><option value="<%= rs( "ID" ) %>"><%= Rdp_H( Trim( rs( "cognome" ) & " " & rs( "nome" ) ) & " - " & rs( "email" ) ) %></option><%
